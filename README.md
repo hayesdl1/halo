@@ -14,6 +14,7 @@ A US-equity version of Goldman Sachs' HALO (Heavy Assets, Low Obsolescence) Capi
 | M5 | Tuning and walk-forward | done; first run 2026-10-27 |
 | M6 | Evaluation and report | done; full report 2026-10-27 |
 | M7 | Holdout | done; evaluated once 2026-10-28 |
+| M8 | Final paper: regime, summary and correlation tables, exploratory obsolescence test, Word build | draft built 2026-11-29 (10 pages, double spaced) |
 
 ## Findings
 

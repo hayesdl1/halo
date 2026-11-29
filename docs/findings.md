@@ -24,6 +24,10 @@ Top 1,000 US non-financial common stocks by market cap, price at least $5, each 
 
 6. **Tuning: a consistent tilt, no edge.** The walk-forward settled on about 75% fixed-asset share (PP&E / assets) and 25% capital per employee every year. That blend beat Goldman's equal weights in every test: out of sample 2008 to 2022 (Sharpe -0.16 vs -0.30, 99.9th percentile of 1,000 random blends, `comparisons.csv`), in the holdout (-0.13 vs -0.66), and in 2025 (1.10 vs 0.71). It was still never reliably profitable, and the best in-sample blend is indistinguishable from luck after searching 3,003 blends (Reality Check p = 0.71, `reality_check.csv`).
 
+7. **Regimes (added for the paper, 2026-11-29).** Over 1996 to 2022 the net spread earned +7.4% a year when prior-month CPI inflation was above 3% (t = 1.66, 88 months) and lost 5.0% when it was not (t = -2.00); +22.8% in 2022; -9.3% in the dot-com bust (2000-04 to 2002-09). The sign of trailing 12-month HML does not separate good months from bad (-0.6% vs -2.8%). About ten splits of one series, so descriptive only (`paper_regimes.csv`).
+
+8. **Obsolescence (exploratory, spec 4.4, pre-holdout only, not tuned).** A low-obsolescence composite (low dp/ppegt, low xrd/sale, low intan/at) has an FF5 + momentum alpha of -5.4% a year (t = -2.94), driven by low R&D; a nine-metric HALO score returns -1.7% a year (t = -0.71) (`paper_obsolescence.csv`). Adding obsolescence does not produce a premium.
+
 ## Conclusion
 
 In US large and mid caps from 1996 to 2025, the HALO capital intensity score did not earn a persistent premium, before or after controlling for known factors, under any of 16 design variants, or in a sealed holdout. The pattern Goldman describes does show up in some periods, including 2025, but it reverses in others, which fits a sector rotation rather than a durable factor. Of the six metrics, fixed-asset share is the most useful, but no blend makes the strategy reliably profitable.
