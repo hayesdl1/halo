@@ -6,7 +6,7 @@
 Run after scripts/05_evaluate.py, 06_holdout.py and 07_paper_tables.py. Every number in
 the paper is read from a CSV in results/ at build time; none is typed into the text.
 Writes results/paper/HALO_paper.docx (results/ is gitignored, so the paper is never
-committed with derived data in it).
+committed with derived data in it). Figure 1 is results/charts/quintile_growth.png.
 """
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ def num(x, d=2):
 class Results:
     def __init__(self, res: Path):
         r = lambda n: pd.read_csv(res / f"{n}.csv")      # noqa: E731
+        self.res = res
         self.summary = r("paper_summary").set_index("portfolio")
         self.corr = pd.read_csv(res / "paper_correlations.csv", index_col=0)
         self.reg = r("paper_regimes")
@@ -147,6 +148,33 @@ def heading(doc, text):
     return p
 
 
+def equation(doc, parts):
+    """Centered equation. ``parts`` is a list of strings; text after "_" up to the next
+    space is set as a subscript, so "MKT_t" prints MKT with a subscript t."""
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    for chunk in parts:
+        tokens = chunk.split(" ")
+        for k, tok in enumerate(tokens):
+            base, _, sub = tok.partition("_")
+            p.add_run(base)
+            if sub:
+                p.add_run(sub).font.subscript = True
+            if k < len(tokens) - 1:
+                p.add_run(" ")
+    return p
+
+
+def figure(doc, path: Path, caption: str, width=6.0):
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
+    p.paragraph_format.keep_with_next = True
+    p.add_run().add_picture(str(path), width=Inches(width))
+    c = para(doc, caption, indent=False, size=10, single=True)
+    c.paragraph_format.space_after = Pt(9)
+
+
 def table(doc, title, header, rows, widths, note=None, size=9, first_align_left=True):
     cap = para(doc, title, indent=False, bold=True, size=10, single=True, keep_next=True)
     cap.paragraph_format.space_before = Pt(6)
@@ -204,8 +232,10 @@ def build(R: Results, out: Path):
     q1, q5 = S.loc["Q1 (capital light)"], S.loc["Q5 (capital intensive)"]
     ls, lsg = S.loc["Q5 minus Q1, net"], S.loc["Q5 minus Q1, gross"]
     mkt = S.loc["Market (CRSP value weight)"]
-    ff6 = R.f("replica_eq", "FF5+UMD")
     capm = R.f("replica_eq", "CAPM")
+    ff3 = R.f("replica_eq", "FF3")
+    carhart = R.f("replica_eq", "Carhart")
+    ff6 = R.f("replica_eq", "FF5+UMD")
     rates = R.f("replica_eq", "FF5+UMD+rates")
     oos_eq, oos_tu = R.oos("replica_eq"), R.oos("tuned_l1")
     h_eq, h_tu = R.hold("replica_eq"), R.hold("tuned_l1")
@@ -216,6 +246,7 @@ def build(R: Results, out: Path):
     span = R.span.loc["replica_eq (full)"] if "replica_eq (full)" in R.span.index else None
     corr_hml = R.corr.loc["HALO Q5-Q1 net", "HML"]
     corr_cma = R.corr.loc["HALO Q5-Q1 net", "CMA"]
+    corr_mkt = R.corr.loc["HALO Q5-Q1 net", "MKT-RF"]
     infl_hi = R.regime("replica_eq", "CPI inflation above")
     infl_lo = R.regime("replica_eq", "CPI inflation 3%")
     shock = R.regime("replica_eq", "2022 rate")
@@ -223,6 +254,7 @@ def build(R: Results, out: Path):
     runup = R.regime("replica_eq", "Dot-com run-up")
     gfc = R.regime("replica_eq", "Financial crisis")
     covid = R.regime("replica_eq", "Post-COVID recovery")
+    crash = R.regime("replica_eq", "COVID crash")
     v_lead = R.regime("replica_eq", "Value leading")
     g_lead = R.regime("replica_eq", "Growth leading")
     v_mo = R.regime("replica_eq", "Value month")
@@ -241,150 +273,151 @@ def build(R: Results, out: Path):
     utils, energy = R.ind[("top", "Utils")], R.ind[("top", "Enrgy")]
     buseq = R.ind[("bottom", "BusEq")]
     n_months = int(ls["months"])
+    n_total = n_months + int(h_eq["months"])
     dec = R.sub[(R.sub["strategy"] == "replica_eq") & (R.sub["period"] == "2010-2019")].iloc[0]
 
-    # Title block (single spaced, centered).
-    para(doc, "Heavy Assets, Low Returns? Testing the HALO Capital Intensity Score "
-         "in U.S. Equities, 1996 to 2025", indent=False, align=WD_ALIGN_PARAGRAPH.CENTER,
-         bold=True)
-    para(doc, "Daniel Hayes", indent=False, align=WD_ALIGN_PARAGRAPH.CENTER)
+    # Title block.
+    para(doc, "Heavy Assets, Low Obsolescence, and U.S. Stock Returns", indent=False,
+         align=WD_ALIGN_PARAGRAPH.CENTER, bold=True)
+    para(doc, "By Daniel Hayes", indent=False, align=WD_ALIGN_PARAGRAPH.CENTER)
     para(doc, "Econ 321: Investments, Professor Michael Kelly, Lafayette College. "
          "November 2026", indent=False, align=WD_ALIGN_PARAGRAPH.CENTER)
-
-    para(doc, (
-        "Abstract. Goldman Sachs reports that European stocks with heavy, hard-to-replicate "
-        "physical assets beat capital-light stocks by about 35% from January 2025. I rebuild "
-        "Goldman's six-ratio Capital Intensity Score for the 1,000 largest U.S. non-financial "
-        "stocks using CRSP and Compustat, with no look-ahead, and test a monthly long-short "
-        "portfolio from 1996 to 2025. The most capital-intensive quintile earned "
-        f"{pct(q5['mean_ann'])} a year and the least {pct(q1['mean_ann'])}; the net "
-        f"long-short spread was {pct(ls['mean_ann'], sign=True)} a year "
-        f"(t = {num(ls['t_premium_nw'])}), and its alpha after the Fama-French five factors "
-        f"and momentum was {pct(ff6['alpha_ann'], sign=True)} (t = {num(ff6['alpha_t'])}). "
-        "A sealed 2023 to 2025 holdout gives the same answer. The strategy did well in "
-        "high-inflation months and in 2022, and poorly from 2010 to 2019. HALO behaves like "
-        "a value and sector rotation, not a separately priced factor."),
-        indent=False, single=True, size=11).paragraph_format.space_after = Pt(12)
 
     # 1. Introduction
     heading(doc, "1. Introduction")
     para(doc, (
-        "HALO stands for Heavy Assets, Low Obsolescence. The label was coined by Josh Brown "
-        "in early 2026, and Goldman Sachs turned it into a measurable score a few weeks later "
-        "(Jaisson et al., 2026). The claim is that firms built on costly physical capital, "
-        "such as utilities and pipelines, are protected from disruption by AI and are now "
-        "rewarded for it. Goldman's evidence is a 35% outperformance of a capital-intensive "
-        "basket of European stocks over a capital-light basket in roughly one year."))
+        "This paper asks whether stocks with heavy, hard-to-replicate physical assets earn "
+        "higher returns, and whether that relationship depends on the market regime. The "
+        "idea comes from Goldman Sachs, which calls these firms HALO (Heavy Assets, Low "
+        "Obsolescence) and argues that they are protected from disruption by AI. Goldman "
+        "finds that a basket of capital-intensive European stocks beat a basket of "
+        "capital-light stocks by about 35% from January 2025 (Jaisson et al., 2026)."))
     para(doc, (
-        "This paper asks whether that pattern is a tradable, persistent premium in U.S. "
-        "stocks. Specifically: (1) does a long-short portfolio sorted on Goldman's score earn "
-        "positive returns; (2) do those returns survive controls for known factors; (3) in "
-        "which market regimes does it work; and (4) does a tuned blend of the six ratios, or "
-        "an added obsolescence measure, do better than Goldman's equal weights out of sample. "
-        "The older academic evidence points the other way: firms that invest heavily or grow "
-        "their assets quickly earn lower future returns (Titman, Wei, and Xie, 2004; Cooper, "
-        "Gulen, and Schill, 2008). A positive HALO premium would reverse that sign."))
+        "To test this, I rebuild Goldman's Capital Intensity Score for the 1,000 largest U.S. "
+        "non-financial stocks from 1996 to 2025, and form a portfolio that buys the most "
+        "capital-intensive fifth of stocks and shorts the least capital-intensive fifth. I "
+        "then ask four questions. Does this long-short portfolio earn positive returns? Do "
+        "those returns survive controls for known risk factors? In which market regimes "
+        "does it work? And does a different blend of Goldman's six ratios, or an added "
+        "measure of obsolescence, do better than Goldman's equal weights out of sample?"))
     para(doc, (
-        f"The answer is no. Over {n_months} months the spread is small, negative and "
-        "insignificant before and after factor controls, across 16 design variants, and in a "
-        "holdout that was opened only once. The score does earn high returns in some periods, "
-        "including 2022 and 2025, but those periods line up with value rallies and high "
-        "inflation, and they reverse."))
+        f"The short answer is no. Over {n_months} months the spread is around "
+        f"{pct(ls['mean_ann'])} a year and not significant, before and after factor controls, "
+        "and it also lost money in a 2023 to 2025 holdout period that I only looked at once. "
+        "HALO does well in some periods, like 2022 and 2025, but those periods line up with "
+        "value rallies and high inflation, and they reverse."))
 
-    # 2. Background
-    heading(doc, "2. Background and related literature")
+    # 2. Literature review
+    heading(doc, "2. Literature Review")
     para(doc, (
         "Goldman's note (Jaisson, Oppenheimer, Bell, and Ferrannini, 2026) argues that after a "
-        "decade in which near-zero rates favored capital-light growth stocks, the post-COVID "
-        "inflation shock, supply-chain disruption and AI have shifted leadership back to "
-        "firms with tangible capacity. Its Capital Intensity Score is the average percentile "
-        "rank of six asset-intensity ratios (Section 3). Baskets near the 75th and 25th "
-        "percentiles of the STOXX 600 diverged by about 35% after January 2025, and Goldman "
-        "links the move to higher rates, manufacturing strength and Value beating Growth."))
+        "decade in which near-zero interest rates favored capital-light growth stocks, the "
+        "post-COVID inflation shock, supply-chain disruption, and AI have shifted market "
+        "leadership back to firms with tangible capacity. To make this measurable, Goldman "
+        "builds a Capital Intensity Score: each stock is ranked on six ratios of asset "
+        "intensity, and the score is the average of those percentile ranks. Goldman links the "
+        "2025 gain to higher rates, manufacturing strength, and Value outperforming Growth."))
     para(doc, (
-        "The note is a useful definition of HALO but weak evidence that it is a factor. It "
-        "reports descriptive returns over about a year, with no standard errors or "
-        "factor-adjusted returns. Its own exhibits show the spread tracking Value versus "
-        "Growth, so the gain may be a value tilt in a high-rate period. All six ratios measure "
-        "how heavy the assets are; none measures obsolescence. The baskets were built in 2026 "
-        "and judged over a window when they had already done well. The only academic-style "
-        "use of the score I found, Kirillov and Myagkov (2026), applies it as a pairs-trading "
-        "filter, not as a long-short strategy, and finds no usable signal."))
+        "The note is a useful definition of HALO, but it is weak evidence that HALO is a "
+        "factor. First, it is a sell-side strategy note, not a peer-reviewed study, and it "
+        "reports returns over about one year with no standard errors or factor-adjusted "
+        "returns. Second, Goldman's own charts show the spread tracking Value versus Growth, "
+        "so the gain may simply be a value tilt in a high-rate period. Third, all six ratios "
+        "measure how heavy a firm's assets are, and none measures obsolescence. Finally, the "
+        "baskets were built in 2026 and judged over a window when they had already done well. "
+        "The only academic-style use of the score I found, Kirillov and Myagkov (2026), uses "
+        "it as a pairs-trading filter rather than a long-short strategy, and finds no usable "
+        "signal."))
     para(doc, (
-        "Three strands of academic work frame the test. High capital investment and asset "
-        "growth predict low returns (Titman et al., 2004; Cooper et al., 2008), which the "
-        "investment factor CMA captures in the five-factor model (Fama and French, 2015). "
-        "Value (HML) is the factor Goldman says HALO tracks (Fama and French, 1993). R&D "
-        "intensity, one candidate obsolescence measure, has been linked to returns by Chan, "
-        "Lakonishok, and Sougiannis (2001). No study yet tests the HALO score point-in-time, "
-        "net of costs, against these factors and across regimes; this paper does."))
+        "Older academic work points the other way. Titman, Wei, and Xie (2004) find that "
+        "firms that sharply increase capital investment earn lower returns afterward, and "
+        "Cooper, Gulen, and Schill (2008) find the same for firms that grow their assets "
+        "quickly. Fama and French (2015) capture this with the investment factor CMA in their "
+        "five-factor model, and Fama and French (1993) define the value factor HML that Goldman "
+        "says HALO tracks. Chan, Lakonishok, and Sougiannis (2001) link R&D spending, one "
+        "possible measure of obsolescence, to later returns. Together, these studies suggest "
+        "that heavy investment is not usually rewarded, so a positive HALO premium would be a "
+        "reversal. No study yet tests the HALO score over a long sample, net of trading "
+        "costs, and against these factors, which is what this paper does."))
 
     # 3. Data
     heading(doc, "3. Data")
     para(doc, (
-        "Monthly returns, prices and market values come from CRSP (CIZ format), which includes "
-        "delisting returns, so the sample has no survivorship bias. Annual fundamentals come "
-        "from Compustat and are linked to CRSP through the CRSP/Compustat Merged table. "
-        "Fama-French factors (MKT-RF, SMB, HML, RMW, CMA, UMD and the T-bill rate) come from "
-        "WRDS, and Treasury yields, Moody's corporate yields and CPI come from FRED. Each "
-        "month the universe is the 1,000 largest U.S. common stocks with a price of at least "
-        f"$5, excluding financials (SIC 6000 to 6999); the median December universe has "
-        f"{eligible:,.0f} eligible stocks. Holding months run from February 1996 to December "
-        "2025."))
+        "The dataset combines four main sources. CRSP, for monthly stock returns, prices, and "
+        "market values; CRSP includes delisting returns, so the sample has no survivorship "
+        "bias. Compustat, for annual accounting data, linked to CRSP through the "
+        "CRSP/Compustat Merged table. WRDS, for the Fama-French factors (MKT-RF, SMB, HML, "
+        "RMW, CMA, UMD) and the T-bill rate. And finally, FRED, for Treasury yields, Moody's "
+        "corporate bond yields, and CPI. Each month the sample is the 1,000 largest U.S. "
+        "common stocks with a price of at least $5, excluding financials (SIC 6000 to 6999). "
+        f"The median December sample has {eligible:,.0f} stocks, and the final dataset covers "
+        f"{n_total} holding months from February 1996 to December 2025."))
     para(doc, (
-        "The six ratios use Compustat items: tangible asset intensity (at − che − "
-        "intan) / sale; fixed asset intensity ppent / sale; fixed asset share ppent / at; the "
-        "capital-labor ratio (at − che − intan) / emp; capex intensity capx / sale; "
-        "and capex load capx / EBITDA, which is undefined when EBITDA is zero or negative. A "
-        "fiscal year's data are used only from six months after its fiscal year-end and "
-        "expire after eighteen months, so every score uses information that was public at "
-        "the time."))
+        "The key variables are Goldman's six ratios, built from Compustat items: tangible "
+        "asset intensity (at − che − intan) / sale, fixed asset intensity "
+        "ppent / sale, fixed asset share ppent / at, the capital-labor ratio "
+        "(at − che − intan) / emp, capex intensity capx / sale, and capex load "
+        "capx / EBITDA, which is left missing when EBITDA is zero or negative. To avoid "
+        "look-ahead bias, a fiscal year's data are only used starting six months after the "
+        "fiscal year ends, and they expire after eighteen months, so every score only uses "
+        "information investors actually had at the time."))
 
-    # 4. Method
-    heading(doc, "4. Method")
+    # 4. Model
+    heading(doc, "4. Model")
     para(doc, (
-        "At each month-end, each ratio is converted to a percentile rank within the universe, "
-        "and the score is the average of the available ranks (at least four of six). Stocks "
-        "are sorted into score quintiles. The strategy buys the most capital-intensive "
-        "quintile (Q5) and shorts the least (Q1), equal weighted, rebalanced monthly. Trading "
-        "costs are 10 basis points per dollar traded on both buys and sells. I report average "
-        "annual returns (12 times the monthly mean), risk premia over the T-bill rate, "
-        "annualized standard deviations, Sharpe ratios and Newey-West t-statistics (6 lags; "
-        "Newey and West, 1987)."))
+        "Each month, I convert each ratio into a percentile rank within the sample, and the "
+        "HALO score is the average of a stock's available ranks (at least four of six). "
+        "Stocks are then sorted into five equal groups (quintiles) by score. The strategy "
+        "buys the most capital-intensive quintile (Q5) and shorts the least (Q1), with equal "
+        "weights, and rebalances every month. Trading costs are 10 basis points per dollar "
+        "traded on both buys and sells. To test whether the spread is just exposure to known "
+        "risk factors, I estimate:"))
+    equation(doc, ["r_t = α + β_1 MKT_t + β_2 SMB_t + β_3 HML_t + "
+                   "β_4 RMW_t + β_5 CMA_t + β_6 UMD_t + ε_t ,"])
     para(doc, (
-        "Factor exposure is measured by regressing the monthly net spread on the CAPM, "
-        "Fama-French three-factor, Carhart (1997) four-factor and Fama-French five-factor plus "
-        "momentum models, and on the last model plus monthly changes in the term spread "
-        "(10-year minus 3-month Treasury) and default spread (Baa minus Aaa). Fama-MacBeth "
-        "(1973) regressions test the score at the stock level against size, book-to-market, "
-        "profitability, asset growth, momentum and leverage."))
+        "where r is the monthly net return of the Q5 minus Q1 portfolio and t indexes months. "
+        "The betas show how much the strategy moves with the market, size, value, "
+        "profitability, investment, and momentum factors. The intercept α is the part of "
+        "the return the factors cannot explain, so it is the real test of a HALO premium: a "
+        "positive and significant α would mean capital intensity earns something new."),
+        indent=False)
     para(doc, (
-        "To test whether the weights matter, the six weights were tuned on a 0.1 grid to "
-        "maximize the net Sharpe ratio in an expanding window, re-tuned each year from 2008 to "
-        "2022 using only past data, and compared with 1,000 random weightings and White's "
-        "(2000) Reality Check. The weights were then frozen and the 2023 to 2025 holdout was "
-        "evaluated once. Regime rules were fixed before the regime results were computed: "
-        "named episodes by date; value versus growth by the sign of trailing 12-month HML; "
-        "inflation above or below 3% year-over-year CPI as of the prior month; and months "
-        "when the 10-year yield rose or fell. Finally, because Goldman never measures "
-        "obsolescence, I add three exploratory low-obsolescence ranks (low depreciation rate "
-        "dp / ppegt, low R&D intensity xrd / sale, low intangible share intan / at) with "
-        "equal weights and no tuning, on pre-holdout data only."))
+        "I estimated five factor models. Model 1 is the CAPM, with the market only. Model 2 "
+        "adds SMB and HML (Fama and French, 1993). Model 3 adds momentum (Carhart, 1997). "
+        "Model 4 adds RMW and CMA, which is the full equation above. Model 5 adds monthly "
+        "changes in the term spread (10-year minus 3-month Treasury) and the default spread "
+        "(Baa minus Aaa) to see whether HALO is really a bet on rates or credit. All "
+        "t-statistics use Newey-West standard errors with 6 lags (Newey and West, 1987). I "
+        "also run Fama-MacBeth (1973) regressions of each stock's next-month return on its "
+        "HALO score, controlling for size, book-to-market, profitability, asset growth, "
+        "momentum, and leverage."))
+    para(doc, (
+        "To test whether Goldman's equal weights are the problem, I tuned the six weights on a "
+        "0.1 grid to get the best net Sharpe ratio, re-tuning each year from 2008 to 2022 "
+        "using only past data. I compared the result with 1,000 random weightings and with "
+        "White's (2000) Reality Check, which adjusts for the fact that I searched over many "
+        "blends. The weights were then frozen and the 2023 to 2025 holdout was run once. For "
+        "regimes, I set the rules before computing the results: named episodes by date, value "
+        "versus growth by the sign of HML over the prior 12 months, high inflation as CPI "
+        "inflation above 3% in the prior month, and months when the 10-year yield rose or "
+        "fell. Finally, since Goldman never measures obsolescence, I add three exploratory "
+        "low-obsolescence ranks (low depreciation rate dp / ppegt, low R&D intensity "
+        "xrd / sale, and low intangible share intan / at), with equal weights and no tuning."))
 
     # 5. Results
     heading(doc, "5. Results")
     heading(doc, "5.1 Returns and risk")
     para(doc, (
-        f"Table 1 shows that average returns fall slightly from the middle quintiles to Q5. "
-        f"Capital-intensive stocks earned {pct(q5['mean_ann'])} a year against "
-        f"{pct(q1['mean_ann'])} for capital-light stocks and {pct(mkt['mean_ann'])} for the "
-        f"market, with similar volatility (about {pct(q5['sd_ann'], 0)}). The long-short "
-        f"spread lost {pct(-ls['mean_ann'])} a year after costs "
-        f"({pct(-lsg['mean_ann'])} before), with {pct(ls['sd_ann'])} volatility, a Sharpe "
-        f"ratio of {num(ls['sharpe'])} and a maximum drawdown of "
+        "Table 1 shows that capital-intensive stocks did not earn more. Q5 earned "
+        f"{pct(q5['mean_ann'])} a year, against {pct(q1['mean_ann'])} for Q1 and "
+        f"{pct(mkt['mean_ann'])} for the market, with about the same volatility (around "
+        f"{pct(q5['sd_ann'], 0)}). The long-short spread lost {pct(-ls['mean_ann'])} a year "
+        f"after costs and {pct(-lsg['mean_ann'])} before costs, with {pct(ls['sd_ann'])} "
+        f"volatility, a Sharpe ratio of {num(ls['sharpe'])}, and a maximum drawdown of "
         f"{pct(ls['max_drawdown'], 0)}. The t-statistic of {num(ls['t_premium_nw'])} means "
-        "the spread cannot be distinguished from zero. Costs are not the reason: the gross "
-        "spread is also negative."))
+        "the spread cannot be told apart from zero, and it is negative before costs too. "
+        "Figure 1 shows the same pattern over time: the quintiles move together until about "
+        "2008, and then Q5 falls behind."))
 
     rows = []
     for name in ["Q1 (capital light)", "Q2", "Q3", "Q4", "Q5 (capital intensive)",
@@ -404,26 +437,33 @@ def build(R: Results, out: Path):
                 "deviation is annualized. Risk premium is the return minus the T-bill rate "
                 "for long-only rows and the return itself for zero-cost spreads. t uses "
                 "Newey-West standard errors with 6 lags. The last row is the sealed holdout."))
+    figure(doc, R.res / "charts" / "quintile_growth.png",
+           "Figure 1. Growth of $1 in each HALO score quintile, before costs, February 1996 "
+           "to December 2022 (log scale). Q1 is the least and Q5 the most capital intensive.",
+           width=5.0)
 
-    heading(doc, "5.2 Factor exposure and correlations")
+    heading(doc, "5.2 Factor models and correlations")
     para(doc, (
-        f"Table 2 shows the spread is not explained by known factors in either direction. Its "
-        f"CAPM alpha is {pct(capm['alpha_ann'], sign=True)} (t = {num(capm['alpha_t'])}) and "
-        f"its five-factor plus momentum alpha is {pct(ff6['alpha_ann'], sign=True)} "
-        f"(t = {num(ff6['alpha_t'])}). The clearest exposure is to value: the HML loading is "
-        f"{num(ff6['b_hml'])} (t = {num(ff6['t_hml'])}). The spread also loads negatively on "
-        f"size (SMB {num(ff6['b_smb'])}) and positively, though weakly, on CMA "
-        f"({num(ff6['b_cma'])}, t = {num(ff6['t_cma'])}). That last sign is the opposite of "
-        "what the investment literature would predict for heavy spenders, likely because the "
-        "capital-intensive quintile is dominated by mature utilities and energy firms whose "
-        "total assets grow slowly. "
-        f"Adding rate factors leaves alpha at {pct(rates['alpha_ann'], sign=True)}; the "
-        f"spread loses when credit spreads widen (default-spread beta "
-        f"{num(rates['b_d_def'])}, t = {num(rates['t_d_def'])}), consistent with Goldman's "
-        "own warning that heavy-asset firms depend on cheap financing."))
+        f"In Model 1, the CAPM alpha is around {pct(capm['alpha_ann'])} a year "
+        f"(t = {num(capm['alpha_t'])}) and the market beta is slightly negative "
+        f"({num(capm['b_mktrf'])}). Once I add SMB and HML in Model 2, the picture becomes "
+        f"clearer. The HML loading is strongly positive ({num(ff3['b_hml'])}, "
+        f"t = {num(ff3['t_hml'])}) and SMB is negative ({num(ff3['b_smb'])}), which suggests "
+        "that much of what HALO does is a tilt toward large value stocks. Adding momentum in "
+        f"Model 3 changes almost nothing (UMD beta {num(carhart['b_umd'])}). In Model 4, the "
+        f"full five-factor plus momentum model, alpha is {pct(ff6['alpha_ann'])} "
+        f"(t = {num(ff6['alpha_t'])}). The CMA loading is positive ({num(ff6['b_cma'])}, "
+        f"t = {num(ff6['t_cma'])}), which is the opposite sign from what the investment "
+        "literature would predict for heavy spenders. This is likely because the top "
+        "quintile is mostly mature utilities and energy firms whose total assets grow "
+        f"slowly. Model 5 adds the rate factors and leaves alpha at {pct(rates['alpha_ann'])}. "
+        f"The spread does lose money when credit spreads widen (default-spread beta "
+        f"{num(rates['b_d_def'])}, t = {num(rates['t_d_def'])}), which fits Goldman's own "
+        "warning that heavy-asset firms depend on cheap financing."))
     rows = []
-    for model, label in [("CAPM", "CAPM"), ("FF3", "Fama-French 3"), ("Carhart", "Carhart 4"),
-                         ("FF5+UMD", "FF5 + momentum"), ("FF5+UMD+rates", "FF5 + mom. + rates")]:
+    for model, label in [("CAPM", "Model 1: CAPM"), ("FF3", "Model 2: FF3"),
+                         ("Carhart", "Model 3: Carhart"), ("FF5+UMD", "Model 4: FF5 + UMD"),
+                         ("FF5+UMD+rates", "Model 5: + rates")]:
         f = R.f("replica_eq", model)
 
         def cell(c, f=f):
@@ -436,22 +476,23 @@ def build(R: Results, out: Path):
           ["Model", "Alpha/yr", "MKT", "SMB", "HML", "RMW", "CMA", "UMD", "R²"],
           rows, [1.3, 0.85, 0.72, 0.72, 0.72, 0.72, 0.72, 0.72, 0.45], size=8,
           note=(f"{n_months} monthly observations. Coefficients with Newey-West t-statistics "
-                "(6 lags) in parentheses. The rates model also includes monthly changes in "
-                f"the term spread (beta {num(rates['b_d_term'])}) and default spread (beta "
+                "(6 lags) in parentheses. Model 5 also includes monthly changes in the term "
+                f"spread (beta {num(rates['b_d_term'])}) and the default spread (beta "
                 f"{num(rates['b_d_def'])}, t = {num(rates['t_d_def'], 1)})."))
 
     para(doc, (
-        f"Table 3 gives the correlations. The HALO spread correlates {num(corr_hml)} with HML "
-        f"and {num(corr_cma)} with CMA, which supports Goldman's observation that capital "
-        "intensity tracks Value versus Growth, but those correlations are far from one. "
-        f"Regressed on HML alone, the spread's alpha is "
-        f"{pct(span['alpha_ann_on_hml'], sign=True) if span is not None else 'n/a'}. The "
-        "stock-level test agrees: in Fama-MacBeth regressions with six controls the score's "
-        f"slope has t = {num(fm['t_nw'])}. The stocks behind the spread explain much of this. "
-        f"On average {pct(utils, 0)} of the top quintile are utilities and {pct(energy, 0)} "
-        f"energy firms, while business equipment (mostly technology) makes up "
-        f"{pct(buseq, 0)} of the bottom quintile. HALO is largely a sector bet, and ranking "
-        "within industries moves the result toward zero (Section 5.5)."))
+        f"Table 3 reports the correlation matrix. The HALO spread has a correlation of "
+        f"{num(corr_hml)} with HML and {num(corr_cma)} with CMA, and {num(corr_mkt)} with the "
+        "market. This supports Goldman's point that capital intensity moves with Value "
+        "versus Growth, but the correlations are far from one, and regressing the spread on "
+        "HML alone still leaves an alpha of "
+        f"{pct(span['alpha_ann_on_hml']) if span is not None else 'n/a'}. The stock-level "
+        "Fama-MacBeth regressions agree: once the six controls are added, the HALO score has "
+        f"a t-statistic of {num(fm['t_nw'])}. The stocks behind the spread explain a lot of "
+        f"this. On average, {pct(utils, 0)} of the top quintile are utilities and "
+        f"{pct(energy, 0)} are energy firms, while business equipment (mostly technology) "
+        f"makes up {pct(buseq, 0)} of the bottom quintile. In practice, HALO is largely a "
+        "sector bet."))
     labels = ["HALO Q5-Q1 net", "Low obsolescence Q5-Q1 net", "MKT-RF", "SMB", "HML", "RMW",
               "CMA", "UMD"]
     short = ["HALO", "Low obs.", "MKT-RF", "SMB", "HML", "RMW", "CMA", "UMD"]
@@ -466,33 +507,32 @@ def build(R: Results, out: Path):
 
     heading(doc, "5.3 Regimes")
     para(doc, (
-        "Table 4 splits the 1996 to 2022 net spread by regime. The strategy lost "
-        f"{pct(-bust['mean_ann'])} a year in the dot-com bust and {pct(-gfc['mean_ann'])} in "
-        f"the financial crisis, lost {pct(-dec['mean_ann'])} a year over 2010 to 2019 "
-        f"(t = {num(dec['t_nw'])}), was flat in the dot-com run-up "
-        f"({pct(runup['mean_ann'], sign=True)}), "
-        f"and earned {pct(covid['mean_ann'], sign=True)} in the post-COVID recovery and "
-        f"{pct(shock['mean_ann'], sign=True)} in the 2022 rate and inflation shock. The "
-        "clearest split is inflation: when year-over-year CPI inflation was above 3%, the "
-        f"spread earned {pct(infl_hi['mean_ann'], sign=True)} a year "
+        "Table 4 splits the spread by regime, and this is where HALO looks most like a "
+        f"rotation. The strategy lost {pct(-bust['mean_ann'])} a year in the dot-com bust, "
+        f"{pct(-gfc['mean_ann'])} in the financial crisis, and {pct(-dec['mean_ann'])} a year "
+        f"from 2010 to 2019 (t = {num(dec['t_nw'])}). It was about flat in the dot-com run-up "
+        f"({pct(runup['mean_ann'], sign=True)}), earned {pct(covid['mean_ann'], sign=True)} in "
+        f"the post-COVID recovery, and earned {pct(shock['mean_ann'], sign=True)} in the 2022 "
+        "rate and inflation shock. The clearest split is inflation. When CPI inflation was "
+        f"above 3%, the spread earned {pct(infl_hi['mean_ann'], sign=True)} a year "
         f"(t = {num(infl_hi['t_nw'])}, {int(infl_hi['months'])} months), and when it was "
-        f"lower it lost {pct(-infl_lo['mean_ann'])} (t = {num(infl_lo['t_nw'])}). This fits "
-        "Goldman's story that HALO is a high-inflation trade."))
+        f"lower, the spread lost {pct(-infl_lo['mean_ann'])} (t = {num(infl_lo['t_nw'])}). "
+        "This fits Goldman's story that HALO is a high-inflation trade."))
     para(doc, (
-        "Value versus growth matters only in the same month. When HML is positive that month "
+        "Value versus growth only matters in the same month. When HML is positive that month, "
         f"the spread earns {pct(v_mo['mean_ann'], sign=True)}, and when HML is negative it "
-        f"loses {pct(-g_mo['mean_ann'])}, which restates the HML loading in Table 2. But the "
-        "sign of trailing 12-month HML, which an investor would know in advance, does not "
-        f"separate good months from bad ({pct(v_lead['mean_ann'], sign=True)} vs "
-        f"{pct(g_lead['mean_ann'], sign=True)}). The 10-year yield split is also flat "
-        f"({pct(y_up['mean_ann'], sign=True)} when yields rose, "
-        f"{pct(y_dn['mean_ann'], sign=True)} when they fell). These are about ten splits of "
-        "one series, so the inflation result should be read as a description, not a "
-        "trading rule. The holdout began in 2023 with inflation above 3%, and the spread "
-        "still lost money over 2023 to 2025."))
+        f"loses {pct(-g_mo['mean_ann'])}, which is just the HML loading from Table 2 showing "
+        "up again. But the sign of HML over the prior 12 months, which an investor would know "
+        f"ahead of time, does not separate good months from bad "
+        f"({pct(v_lead['mean_ann'], sign=True)} versus {pct(g_lead['mean_ann'], sign=True)}). "
+        f"The 10-year yield split is also flat ({pct(y_up['mean_ann'], sign=True)} when "
+        f"yields rose and {pct(y_dn['mean_ann'], sign=True)} when they fell). Since these are "
+        "about ten splits of the same series, the inflation result is a description, not a "
+        "trading rule. The holdout also started in 2023 with inflation above 3%, and the "
+        "spread still lost money over 2023 to 2025."))
     rows = []
     for _, r in R.reg[R.reg["strategy"] == "replica_eq"].iterrows():
-        if r["regime"].startswith(("COVID crash",)):
+        if r["regime"].startswith("COVID crash"):
             continue
         rows.append([r["regime"], int(r["months"]), pct(r["mean_ann"]),
                      num(r["t_nw"]) if pd.notna(r["t_nw"]) else "", pct(r["mkt_excess_mean_ann"])])
@@ -501,35 +541,36 @@ def build(R: Results, out: Path):
           [3.4, 0.65, 1.0, 0.55, 1.1], size=8,
           note=("Trailing HML and CPI use information known at the start of the month. "
                 "Same-month HML is descriptive only. The two-month COVID crash (2020-02 to "
-                "2020-03) is omitted from the table; the spread lost "
-                f"{pct(-R.regime('replica_eq', 'COVID crash')['cum_return'])} over it."))
+                "2020-03) is left out of the table; the spread lost "
+                f"{pct(-crash['cum_return'])} over it."))
 
-    heading(doc, "5.4 Out of sample: tuning, the holdout and obsolescence")
+    heading(doc, "5.4 Out of sample: tuning, the holdout, and obsolescence")
     para(doc, (
-        "The walk-forward tuning settled every year on about "
+        "The tuning settled every year on about "
         f"{pct(tw['w_fas'], 0)} fixed asset share and {pct(tw['w_clr'], 0)} capital-labor "
-        f"ratio. Out of sample from 2008 to 2022 this blend had a Sharpe of "
-        f"{num(oos_tu['sharpe'])} against {num(oos_eq['sharpe'])} for equal weights, better "
-        f"than {pct(R.comp['tuned_l1 percentile among random weightings'], 1)} of random "
-        "weightings, but still negative. Searching 3,003 blends, the best in-sample result "
-        f"has a Reality Check p-value of {num(R.rc['p_one_sided'])}, so it is consistent with "
-        "luck. In the 2023 to 2025 holdout (Table 5), equal weights returned "
-        f"{pct(h_eq['mean_ann'], sign=True)} a year (t = {num(h_eq['t_nw'])}) and the tuned "
-        f"blend {pct(h_tu['mean_ann'], sign=True)}. In 2025 alone the capital-intensive "
-        f"quintile beat the capital-light quintile by {pct(gold['top_vs_bottom_relative'])}, "
-        "the direction Goldman reports but about a quarter of its European figure, and not "
-        f"significant (t = {num(g_eq['t_nw'])})."))
+        f"ratio. From 2008 to 2022, this blend had a Sharpe ratio of {num(oos_tu['sharpe'])}, "
+        f"against {num(oos_eq['sharpe'])} for Goldman's equal weights, and it beat "
+        f"{pct(R.comp['tuned_l1 percentile among random weightings'], 1)} of random "
+        "weightings. However, it was still negative, and after searching 3,003 blends the "
+        f"best in-sample result has a Reality Check p-value of {num(R.rc['p_one_sided'])}, "
+        "so it is consistent with luck. In the 2023 to 2025 holdout (Table 5), equal weights "
+        f"returned {pct(h_eq['mean_ann'])} a year (t = {num(h_eq['t_nw'])}) and the tuned "
+        f"blend returned {pct(h_tu['mean_ann'])}. In 2025 alone, the capital-intensive "
+        f"quintile beat the capital-light quintile by {pct(gold['top_vs_bottom_relative'])}. "
+        "That is the same direction Goldman reports, but about a quarter of its European "
+        f"number, and it is not significant (t = {num(g_eq['t_nw'])})."))
     para(doc, (
         "Adding obsolescence does not rescue the idea. The low-obsolescence composite is only "
-        f"moderately related to the six-ratio score (rank correlation {num(rank_corr)}) and "
-        f"has a five-factor plus momentum alpha of {pct(lowobs['alpha_ff5umd_ann'], sign=True)} "
-        f"(t = {num(lowobs['alpha_ff5umd_t'])}): firms with low obsolescence risk earned "
-        "lower risk-adjusted returns. Most of this comes from R&D, where low-R&D firms trail "
-        f"by {pct(-lowrd['alpha_ff5umd_ann'])} a year after controls, in line with Chan et "
-        "al. (2001), who find that firms with high R&D relative to market value earn high "
-        "later returns. A nine-metric "
-        f"HALO score returned {pct(halo9['mean_ann'], sign=True)} a year. This test was "
-        "exploratory and run after the main results, so it is not a formal rejection."))
+        f"moderately related to the HALO score (rank correlation {num(rank_corr)}), and its "
+        f"five-factor plus momentum alpha is {pct(lowobs['alpha_ff5umd_ann'])} "
+        f"(t = {num(lowobs['alpha_ff5umd_t'])}). In other words, firms with low obsolescence "
+        "risk earned lower risk-adjusted returns, not higher. Most of this comes from R&D: "
+        f"low-R&D firms trail by around {pct(-lowrd['alpha_ff5umd_ann'])} a year after "
+        "controls, which is consistent with Chan et al. (2001), who find that firms with "
+        "high R&D relative to market value earn high later returns. A nine-metric HALO score "
+        f"that combines both returned {pct(halo9['mean_ann'])} a year. This test was "
+        "exploratory and run after the main results, so it should not be read as a formal "
+        "rejection."))
     a_eq, a_tu = R.f("", "FF5+UMD", "oos"), R.f("", "FF5+UMD", "tuned")
     rows = [
         ["Equal weight (Goldman)", "2008 to 2022", pct(oos_eq["mean_ann"]),
@@ -549,7 +590,7 @@ def build(R: Results, out: Path):
     for lab, s in [("Nine-metric HALO score", halo9), ("Low obsolescence only", lowobs)]:
         rows.append([lab, "1996 to 2022", pct(s["mean_ann"]), num(s["t_nw"]), num(s["sharpe"]),
                      f"{pct(s['alpha_ff5umd_ann'])} ({num(s['alpha_ff5umd_t'], 1)})"])
-    table(doc, "Table 5. Out-of-sample, holdout and obsolescence tests (net Q5 minus Q1)",
+    table(doc, "Table 5. Out-of-sample, holdout, and obsolescence tests (net Q5 minus Q1)",
           ["Strategy", "Window", "Avg. return/yr", "t", "Sharpe", "FF5+UMD alpha (t)"], rows,
           [1.8, 1.45, 0.95, 0.5, 0.6, 1.2], size=8,
           note=("Tuned weights come from the walk-forward and were frozen before the holdout "
@@ -557,33 +598,34 @@ def build(R: Results, out: Path):
 
     heading(doc, "5.5 Robustness")
     para(doc, (
-        f"None of {n_var} variants produces a meaningful positive spread over 1996 to 2022: "
-        "the top 500 or 1,500 stocks, financials included, terciles or halves, value "
-        "weighting, 3- or 9-month reporting lags, gross PP&E, a different rule for negative "
-        "EBITDA, ranking within industries, and costs from 0 to 25 basis points. Average "
-        f"returns range from {pct(rob_min, sign=True)} to {pct(rob_max, sign=True)} a year. "
-        "Value weighting gives the most negative result and sector-neutral ranking the one "
-        "closest to zero."))
+        f"None of {n_var} design changes produces a positive spread over 1996 to 2022. These "
+        "include a smaller and a larger universe, adding financials, terciles and halves, "
+        "value weighting, different reporting lags, ranking within industries, and trading "
+        f"costs from 0 to 25 basis points. Average returns range from {pct(rob_min)} to "
+        f"{pct(rob_max)} a year, and ranking within industries gives the result closest to "
+        "zero, which again suggests that the sector mix drives most of what the score does."))
 
     # 6. Conclusion
     heading(doc, "6. Conclusion")
     para(doc, (
-        "In U.S. large and mid caps from 1996 to 2025, Goldman's capital intensity score did "
-        "not earn a persistent premium. The spread is small and negative, it is not explained "
-        "by market, size, value, profitability, investment or momentum, it does not survive "
-        "design changes, and it lost money in a holdout that was opened once. What the score "
-        "does capture is a rotation: long utilities and energy, short technology, with a "
-        "value tilt and a payoff in high-inflation periods such as 2022 and, more weakly, "
-        "2025. That makes HALO a way to express a macro view, not a source of independent "
-        "return. The lesson for an active manager is that a strong one-year result built on a "
-        "narrative needs testing over full cycles, against known factors and out of sample."))
+        "Capital intensity is related to U.S. stock returns in a way that is shaped heavily "
+        "by the macro regime. Over 1996 to 2025, Goldman's HALO score did not earn a "
+        "persistent premium. The spread is small and negative, it is not explained by the "
+        "market, size, value, profitability, investment, or momentum factors, it does not "
+        "turn positive under different designs, and it lost money in a holdout I only ran once. "
+        "What the score does capture is a rotation: long utilities and energy, short "
+        "technology, with a value tilt that pays off in high-inflation periods like 2022 and, "
+        "more weakly, 2025."))
     para(doc, (
-        "The study has limits. It covers one country and the largest 1,000 stocks, while "
-        "Goldman's evidence is European. Fundamentals are annual and lagged conservatively. "
-        "About 0.4% of held stock-months have no next-month return and are dropped. The "
-        "regime and obsolescence results were examined after the main test and are "
-        "descriptive. A useful next step is to repeat the test on European data, where the "
-        "claim was made."))
+        "These findings are consistent with older work showing that heavy investment is not "
+        "usually rewarded, and with Goldman's own point that HALO tracks Value versus Growth. "
+        "For an active manager, HALO is a way to express a macro view on inflation and "
+        "sectors, not a source of independent return. The results should not be viewed as "
+        "proof that capital intensity can never be priced, since the sample covers only U.S. "
+        "large and mid caps, the fundamentals are annual and lagged, and the regime and "
+        "obsolescence results were examined after the main test. Future work could repeat "
+        "the test on European stocks, where Goldman made the claim, and use quarterly data or "
+        "a better measure of asset age to separate heavy assets from low obsolescence."))
 
     # References
     heading(doc, "References")
