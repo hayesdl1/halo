@@ -31,6 +31,8 @@ pytest -q        # about 10 seconds; all tests use synthetic data
 | 4 | `python scripts/04_tune_walkforward.py` | no | M5, ready to run |
 | 5 | `python scripts/05_evaluate.py` | no | M6, ready to run |
 | 6 | `python scripts/06_holdout.py` | no | M7, ready; run once only |
+| 7 | `python scripts/07_paper_tables.py` | no (FRED CPI once) | M8: regimes, summary, correlations, obsolescence; pre-holdout only |
+| 8 | `python scripts/08_build_paper.py` | no | M8: writes `results/paper/HALO_paper.docx`; needs `pip install -e ".[paper]"` |
 
 Each step's expected runtime and printed output are documented below as they are built.
 
